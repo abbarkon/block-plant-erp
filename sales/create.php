@@ -3,12 +3,13 @@ session_start();
 require_once "../config/database.php";
 require_once "../config/helpers.php";
 require_login();
-require_permission('sales', 'create');
+$editId = (int) ($_GET['edit'] ?? 0);
+require_permission('sales', $editId > 0 ? 'edit' : 'create');
 ensure_logistics_cost_columns();
 ensure_gate_schema();
 ensure_production_curing_schema();
 
-$pageTitle = t('new_sale');
+$pageTitle = $editId > 0 ? 'Edit invoice' : t('new_sale');
 $blocks = $pdo->query("SELECT b.*, COALESCE(f.quantity, 0) AS stock FROM block_types b LEFT JOIN finished_stock f ON f.block_type_id = b.id WHERE b.status = 1 ORDER BY b.name, b.size")->fetchAll();
 foreach ($blocks as &$block) {
     $curing = finished_curing_quantity((int) $block['id']);
@@ -17,6 +18,35 @@ foreach ($blocks as &$block) {
     $block['stock'] = max(0, (int) $block['stock'] - $curing);
 }
 unset($block);
+// Edit mode: load the recorded invoice.
+$editSale = null;
+$editItems = [];
+$editBlocked = '';
+if ($editId > 0) {
+    $es = $pdo->prepare("SELECT * FROM sales WHERE id = ?");
+    $es->execute([$editId]);
+    $editSale = $es->fetch() ?: null;
+    if (!$editSale) {
+        render_not_found('Sale not found', 'This invoice does not exist or was removed.', 'index.php', 'Back to sales');
+    }
+    $ei = $pdo->prepare("SELECT block_type_id, quantity, unit_price FROM sale_items WHERE sale_id = ? ORDER BY id");
+    $ei->execute([$editId]);
+    $editItems = $ei->fetchAll();
+    $eg = $pdo->prepare("SELECT status, clearance_number FROM gate_clearances WHERE sale_id = ? AND status <> 'CANCELLED' ORDER BY id DESC LIMIT 1");
+    $eg->execute([$editId]);
+    $editGate = $eg->fetch();
+    if ($editGate && !in_array($editGate['status'], ['WAITING_LOADING', 'REJECTED'], true)) {
+        $editBlocked = 'Gate clearance ' . $editGate['clearance_number'] . ' is ' . strtolower(str_replace('_', ' ', $editGate['status'])) . ', so this invoice can no longer be edited.';
+    }
+    $oldByBlock = [];
+    foreach ($editItems as $row) {
+        $oldByBlock[(int) $row['block_type_id']] = ($oldByBlock[(int) $row['block_type_id']] ?? 0) + (int) $row['quantity'];
+    }
+    foreach ($blocks as &$blk) {
+        $blk['stock'] += $oldByBlock[(int) $blk['id']] ?? 0;   // blocks already on this invoice are available again
+    }
+    unset($blk);
+}
 $customers = $pdo->query("SELECT id, name, phone FROM customers WHERE status = 1 ORDER BY name")->fetchAll();
 $company = company_settings();
 $flash = get_flash();
@@ -84,6 +114,14 @@ if ($onlineOrderId > 0) {
         $onlineOrderId = 0;
     }
 }
+if ($editSale) {
+    $prefillCustomerId = (int) ($editSale['customer_id'] ?? 0);
+    $prefillDiscount = (float) $editSale['discount'];
+    $prefillItems = [];
+    foreach ($editItems as $row) {
+        $prefillItems[] = ['block_type_id' => (int) $row['block_type_id'], 'quantity' => (int) $row['quantity'], 'unit_price' => (float) $row['unit_price']];
+    }
+}
 if (!$prefillItems) {
     $prefillItems[] = ['block_type_id' => 0, 'quantity' => 0, 'unit_price' => 0];
 }
@@ -149,8 +187,8 @@ require_once "../partials/header.php";
 
 <div class="sale-hero">
     <div>
-        <h1><?= t('new_sale') ?></h1>
-        <p><?= t('create_invoice_reserve_stock_payment') ?></p>
+        <h1><?= $editSale ? 'Edit invoice ' . e($editSale['invoice_no']) : t('new_sale') ?></h1>
+        <p><?= $editSale ? 'Change the customer, products, prices or costs. Stock, balance and accounts are adjusted automatically.' : t('create_invoice_reserve_stock_payment') ?></p>
     </div>
     <div style="text-align:right;font-size:.85rem;opacity:.9;">
         <strong><?= e($company['company_name'] ?? 'Block Plant') ?></strong><br>
@@ -181,7 +219,9 @@ require_once "../partials/header.php";
 </div>
 <?php endif; ?>
 
-<form method="post" action="save.php" id="saleForm">
+<?php if ($editBlocked): ?><div class="flash flash-danger" style="display:block;"><?= e($editBlocked) ?></div><?php endif; ?>
+<form method="post" action="<?= $editSale ? 'update.php' : 'save.php' ?>" id="saleForm">
+    <?php if ($editSale): ?><input type="hidden" name="id" value="<?= (int) $editSale['id'] ?>"><?php endif; ?>
     <input type="hidden" name="quotation_id" value="<?= $quotation ? (int) $quotation['id'] : 0 ?>">
     <input type="hidden" name="online_order_id" value="<?= $onlineOrder ? (int) $onlineOrder['id'] : 0 ?>">
     <div class="sale-layout">
@@ -201,14 +241,14 @@ require_once "../partials/header.php";
                     </div>
                     <div class="sale-field">
                         <label for="sale_date"><?= t('sale_date') ?></label>
-                        <input type="date" name="sale_date" id="sale_date" value="<?= e(date('Y-m-d')) ?>" required>
+                        <input type="date" name="sale_date" id="sale_date" value="<?= e($editSale['sale_date'] ?? date('Y-m-d')) ?>" max="<?= e(date('Y-m-d')) ?>" required>
                     </div>
                 </div>
                 <div class="sale-grid" style="margin-top:16px;">
-                    <div class="sale-field"><label for="vehicle_plate"><?= t('vehicle_plate_number') ?></label><input type="text" name="vehicle_plate" id="vehicle_plate" maxlength="50" placeholder="e.g. 3-A12345" required></div>
-                    <div class="sale-field"><label for="driver_name"><?= t('driver_name') ?></label><input type="text" name="driver_name" id="driver_name" maxlength="150"></div>
-                    <div class="sale-field"><label for="driver_phone"><?= t('driver_phone') ?></label><input type="text" name="driver_phone" id="driver_phone" maxlength="50"></div>
-                    <div class="sale-field"><label for="payment_reference"><?= t('payment_reference') ?></label><input type="text" name="payment_reference" id="payment_reference" maxlength="100" placeholder="<?= e(t('transaction_reference_placeholder')) ?>"></div>
+                    <div class="sale-field"><label for="vehicle_plate"><?= t('vehicle_plate_number') ?></label><input type="text" name="vehicle_plate" id="vehicle_plate" maxlength="50" placeholder="e.g. 3-A12345" value="<?= e($editSale['vehicle_plate'] ?? '') ?>" required></div>
+                    <div class="sale-field"><label for="driver_name"><?= t('driver_name') ?></label><input type="text" name="driver_name" id="driver_name" maxlength="150" value="<?= e($editSale['driver_name'] ?? '') ?>"></div>
+                    <div class="sale-field"><label for="driver_phone"><?= t('driver_phone') ?></label><input type="text" name="driver_phone" id="driver_phone" maxlength="50" value="<?= e($editSale['driver_phone'] ?? '') ?>"></div>
+                    <div class="sale-field"><label for="payment_reference"><?= t('payment_reference') ?></label><input type="text" name="payment_reference" id="payment_reference" maxlength="100" value="<?= e($editSale['payment_reference'] ?? '') ?>" placeholder="<?= e(t('transaction_reference_placeholder')) ?>"></div>
                 </div>
             </div>
 
@@ -263,7 +303,8 @@ require_once "../partials/header.php";
                 <div class="sale-grid">
                     <div class="sale-field">
                         <label for="paid_amount"><?= t('amount_paid') ?> (<?= e(currency_symbol()) ?>)</label>
-                        <input type="number" name="paid_amount" id="paid_amount" min="0" step="0.01" value="0">
+                        <input type="number" name="paid_amount" id="paid_amount" min="0" step="0.01" value="<?= $editSale ? e($editSale['paid_amount']) : '0' ?>" <?= $editSale ? 'readonly style="background:#f1f5f9;"' : '' ?>>
+                        <?php if ($editSale): ?><span class="sale-help">Payments already recorded stay as they are. Record new payments under Customer Payments.</span><?php endif; ?>
                         <span class="sale-help"><?= t('partial_payment_credit') ?></span>
                     </div>
                     <div class="sale-field">
@@ -283,11 +324,11 @@ require_once "../partials/header.php";
                 <div class="sale-grid">
                     <div class="sale-field">
                         <label for="loading_cost"><?= t('loading_cost') ?> (<?= e(currency_symbol()) ?>)</label>
-                        <input type="number" name="loading_cost" id="loading_cost" min="0" step="0.01" value="0">
+                        <input type="number" name="loading_cost" id="loading_cost" min="0" step="0.01" value="<?= e($editSale['loading_cost'] ?? 0) ?>">
                     </div>
                     <div class="sale-field">
                         <label for="unloading_cost"><?= t('unloading_cost') ?> (<?= e(currency_symbol()) ?>)</label>
-                        <input type="number" name="unloading_cost" id="unloading_cost" min="0" step="0.01" value="0">
+                        <input type="number" name="unloading_cost" id="unloading_cost" min="0" step="0.01" value="<?= e($editSale['unloading_cost'] ?? 0) ?>">
                     </div>
                     <div class="sale-field"><label for="discount"><?= t('discount') ?> (<?= e(currency_symbol()) ?>)</label><input type="number" name="discount" id="discount" min="0" step="0.01" value="<?= e($prefillDiscount) ?>"></div>
                 </div>
@@ -295,8 +336,8 @@ require_once "../partials/header.php";
             </div>
 
             <div class="sale-actions">
-                <a href="index.php" class="btn btn-secondary"><?= t('cancel') ?></a>
-                <button type="submit" class="btn btn-accent"><?= t('save_issue_invoice') ?></button>
+                <a href="<?= $editSale ? 'view.php?id=' . (int) $editSale['id'] : 'index.php' ?>" class="btn btn-secondary"><?= t('cancel') ?></a>
+                <button type="submit" class="btn btn-accent" <?= $editBlocked ? 'disabled' : '' ?>><?= $editSale ? 'Save changes' : t('save_issue_invoice') ?></button>
             </div>
         </div>
 

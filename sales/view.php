@@ -34,6 +34,9 @@ require_once "../partials/header.php";
     <div class="header-actions">
         <a href="index.php" class="btn btn-secondary">All sales</a>
         <a href="invoice_print.php?id=<?= (int) $sale['id'] ?>" class="btn btn-secondary" target="_blank">Print invoice</a>
+        <?php if (has_permission('sales', 'edit')): ?>
+        <a href="create.php?edit=<?= (int) $sale['id'] ?>" class="btn btn-secondary">Edit invoice</a>
+        <?php endif; ?>
         <?php if ((float) $sale['balance'] > 0): ?>
         <a href="../payments/customer.php?customer_id=<?= (int) ($sale['customer_id'] ?? 0) ?>&amp;sale_id=<?= (int) $sale['id'] ?>" class="btn btn-accent">Record payment</a>
         <?php elseif (!$sale['clearance_id']): ?>

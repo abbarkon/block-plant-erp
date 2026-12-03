@@ -192,6 +192,7 @@ require_once "../partials/header.php";
                 <td><?php if ($r['clearance_number']): ?><span class="badge <?= $r['clearance_status'] === 'EXITED' ? 'badge-success' : ($r['clearance_status'] === 'READY_FOR_GATE' ? 'badge-info' : ($r['clearance_status'] === 'CANCELLED' || $r['clearance_status'] === 'REJECTED' ? 'badge-danger' : 'badge-warning')) ?>"><?= e(str_replace('_', ' ', $r['clearance_status'])) ?></span><?php elseif ((float) $r['balance'] > 0): ?><span class="badge badge-warning">Payment required</span><?php else: ?><span class="badge badge-muted">Vehicle required</span><?php endif; ?></td>
                 <td class="no-print">
                     <a class="btn-sm" href="view.php?id=<?= (int) $r['id'] ?>">View</a>
+                    <?php if (has_permission('sales', 'edit')): ?><a class="btn-sm" href="create.php?edit=<?= (int) $r['id'] ?>">Edit</a><?php endif; ?>
                     <a class="btn-sm" href="invoice_print.php?id=<?= (int) $r['id'] ?>" target="_blank">Print</a>
                     <a class="btn-sm" href="../crm/delivery.php?sale_id=<?= (int) $r['id'] ?>">Deliver</a>
                     <?php if ((float) $r['balance'] > 0): ?><a class="btn-sm" href="../payments/customer.php?customer_id=<?= (int) ($r['customer_id'] ?? 0) ?>&sale_id=<?= (int) $r['id'] ?>">Record payment</a><?php endif; ?>
