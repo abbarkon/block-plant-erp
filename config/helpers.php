@@ -4892,6 +4892,24 @@ function ensure_sidebar_menu_schema() {
     } catch (Throwable $e) {
         // Table may not exist; ignore.
     }
+
+    // Replace the Amharic menu labels once: earlier versions were saved with wrong translations.
+    try {
+        $pdo->exec("CREATE TABLE IF NOT EXISTS sidebar_menu_meta (meta_key VARCHAR(60) PRIMARY KEY, meta_value VARCHAR(60) NOT NULL)");
+        $ver = (int) $pdo->query("SELECT meta_value FROM sidebar_menu_meta WHERE meta_key = 'am_labels_version'")->fetchColumn();
+        if ($ver < 1) {
+            $labels = @include __DIR__ . '/sidebar_am.php';
+            if (is_array($labels)) {
+                $up = $pdo->prepare("UPDATE sidebar_menu_items SET label_am = ? WHERE link_key = ?");
+                foreach ($labels as $linkKey => $labelAm) {
+                    $up->execute([$labelAm, $linkKey]);
+                }
+            }
+            $pdo->prepare("INSERT INTO sidebar_menu_meta(meta_key, meta_value) VALUES('am_labels_version', '1') ON DUPLICATE KEY UPDATE meta_value = '1'")->execute();
+        }
+    } catch (Throwable $e) {
+        // Ignore: the menu still works with the old labels.
+    }
 }
 
 /**
@@ -5294,7 +5312,4 @@ function sidebar_usage_stats(int $limit = 20): array {
         return [];
     }
 }
-
-require_once __DIR__ . '/block_yield.php';
-block_yield_ensure_schema();
 
